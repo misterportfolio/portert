@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Great+Vibes&display=swap" rel="stylesheet">
+<title>Yangi yil sovg‘asi</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:grab;touch-action:none}
+  body:active{cursor:grabbing}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+  .vig{position:fixed;inset:0;pointer-events:none;
+    background:radial-gradient(ellipse at 50% 42%,transparent 55%,rgba(0,0,0,.65) 100%)}
+  .hint{position:fixed;left:0;right:0;bottom:28px;text-align:center;pointer-events:none;
+    font:500 11px/1 ui-sans-serif,system-ui,-apple-system,sans-serif;letter-spacing:.35em;
+    text-transform:uppercase;color:rgba(255,255,255,0);transition:color 2s ease}
+  .hint.show{color:rgba(255,255,255,.32)}
+  .yozuv{position:fixed;left:0;right:0;text-align:center;pointer-events:none;padding:0 12px;
+    font:bold min(6.5vw,30px) Georgia,serif;color:#ffe9a8;text-shadow:0 0 10px #000}
+  #tepa{top:4%;font:400 min(13vw,64px) 'Great Vibes',cursive;color:#f1e4ff;
+    text-shadow:0 0 8px #d9b8ff,0 0 22px #a974ff} #past{bottom:4%;color:#fff;font-size:min(5vw,22px)}
+</style>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<div class="vig"></div>
+<div class="yozuv" id="tepa"></div>
+<div class="yozuv" id="past"></div>
+                                                                                  ..
+<canvas id="ekran" style="pointer-events:none;z-index:2"></canvas>
+<script>
+// ========== PORTRET ==========
+(() => {
+// ===== SOZLAMALAR (faqat shu qismni o'zgartiring) =====
+const RASM = "portrait.png";          // rasm fayli nomi
+const MATN = "Yana bir sen kabi janonborligiga ishonmasman Sozingdek sozlari donoborligiga ishonmasman Yana bir sen kabi janonborligiga ishonmasman Sozingdek sozlari donoborligiga ishonmasman Sochingdan tarqalur ambar desam kamlik qilur dilbar Sochingdan tarqalur ambar desam kamlik qilur dilbar Boyingdek boylari zebo borligiga ishonmasman Boyingdek boylari zebo borligiga ishonmasman";    // bo'sh ("") bo'lsa tasodifiy belgilar
+const USTUNLAR = 200;                 // bir qatordagi belgilar soni
+const RANG = [235, 235, 235];         // oq-kulrang. Yashil: [60, 255, 120]
+const YIGILISH = 4;                   // portret yig'ilish vaqti (soniya)
+const ZOOM = 3;                       // ko'zlargacha kattalashish (1 = zoom yo'q)
+const KOZ_X = 0.5;                    // ko'z joyi: 0 = rasm chapi, 1 = o'ngi
+const KOZ_Y = 0.4;                    // ko'z joyi: 0 = rasm tepasi, 1 = pasti
+const KUTISH = 4;                     // zoomdan oldin to'liq yuz turadi (soniya)
+const HILPIRASH = 1;                  // bayroqdek hilpirash (0 = yo'q)
+const TOLQIN = 0.35;                  // yorqinlik to'lqini (0 = yo'q, 1 = kuchli)
+const ZOOM_VAQTI = 8;                 // zoom davomiyligi (soniya)
+const BORON_KUCHI = 60;               // to'daning burilib to'lqinlanish kuchi
+const TODA = 0.18;                    // to'da kattaligi (kichik = zichroq uyum)
+const CHET = 0.8;                     // chetlarni qoraytirish (0 = yo'q, 1 = to'liq)
+// ======================================================
+
+const ekran = document.getElementById("ekran");
+const ERISH = 4;        // gul parchalanadigan vaqt
+const T1 = 5;          // portret yig'ila boshlaydigan payt
+const AYLANISH = 1;     // bo'ron kadrda necha marta aylanadi
+const TARTIB = 0.65;     // o'ngdan chapga birin-ketinlik (0.3 - 0.9, katta = aniqroq)
+let manbalar = [], minY = 0, tayyorRasm = false;
+const silliq = v => { v = Math.min(Math.max(v, 0), 1); return v * v * (3 - 2 * v); };
+const ctx = ekran.getContext("2d");
+const xabar = document.getElementById("past");
+const TASODIFIY = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@#$%&*+=?";
+const HARFLAR = MATN.trim() ? Array.from(MATN.trim().replace(/\s+/g, "-") + "-") : [];
+
+let belgilar = [];
+let eni, boyi, katakEni, shrift, zichlik, chapdan, tepadan;
+let boshlanish = null;
+const tayyorHarflar = new Map();      // har bir harf bir marta chizib olinadi (tezlik uchun)
+
+// Markaz atrofida zichroq tarqalgan tasodifiy son
+const uyum = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
+
+const tasodifiyHarf = () => TASODIFIY[Math.floor(Math.random() * TASODIFIY.length)];
+
+function harfRasmi(harf) {
+  let r = tayyorHarflar.get(harf);
+  if (!r) {
+    r = document.createElement("canvas");
+    const k = zichlik * ZOOM;
+    r.width = Math.ceil(katakEni * 1.4 * k);
+    r.height = Math.ceil(shrift * 1.4 * k);
+    const c = r.getContext("2d");
+    c.scale(k, k);
+    c.font = "bold " + shrift + "px Consolas, monospace";
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillStyle = `rgb(${RANG.join(",")})`;
+    c.fillText(harf, katakEni * 0.7, shrift * 0.7);
+    tayyorHarflar.set(harf, r);
+  }
+  return r;
+}
+
+// Portretdagi har bir belgining joyi va yorqinligini tayyorlaydi
+function tayyorla() {
+  const masshtab = Math.min(innerWidth / rasm.width, innerHeight / rasm.height);
+  eni = rasm.width * masshtab;
+  boyi = rasm.height * masshtab;
+  katakEni = eni / USTUNLAR;
+  shrift = katakEni / 0.6;
+  const qatorlar = Math.floor(boyi / shrift);
+
+  zichlik = Math.min(window.devicePixelRatio || 1, 1.5);
+  // Ekran butun oynani egallaydi, portret o'rtada turadi
+  ekran.width = innerWidth * zichlik;
+  ekran.height = innerHeight * zichlik;
+  ekran.style.width = innerWidth + "px";
+  ekran.style.height = innerHeight + "px";
+  chapdan = (innerWidth - eni) / 2;
+  tepadan = (innerHeight - boyi) / 2;
+  tayyorHarflar.clear();
+
+  const kichik = document.createElement("canvas");
+  kichik.width = USTUNLAR;
+  kichik.height = qatorlar;
+  const k = kichik.getContext("2d");
+  k.drawImage(rasm, 0, 0, USTUNLAR, qatorlar);
+  const p = k.getImageData(0, 0, USTUNLAR, qatorlar).data;
+
+  const qiymatlar = [];
+  for (let i = 0; i < p.length; i += 4) {
+    qiymatlar.push(0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2]);
+  }
+  // Kontrast faqat shaffof bo'lmagan nuqtalar bo'yicha hisoblanadi
+  const korinadigan = qiymatlar.filter((v, i) => p[i * 4 + 3] > 128);
+  const min = Math.min(...korinadigan);
+  const max = Math.max(...korinadigan);
+
+  belgilar = [];
+  qiymatlar.forEach((v, i) => {
+    let y = (v - min) / (max - min || 1);
+    y = Math.min(Math.max(y, 0), 1);
+    y = y * y * (3 - 2 * y);
+    y *= p[i * 4 + 3] / 255;          // shaffof fon ko'rinmaydi
+
+    // Oval bo'ylab chetlarni asta qoraytirish (markazga tegmaydi)
+    const dx = (i % USTUNLAR + 0.5) / USTUNLAR * 2 - 1;
+    const dy = (Math.floor(i / USTUNLAR) + 0.5) / qatorlar * 2 - 1;
+    let c = Math.min(Math.max((Math.hypot(dx, dy) - 0.7) / 0.4, 0), 1);
+    y *= 1 - CHET * c * c * (3 - 2 * c);
+    if (y < 0.05) return;             // qop-qora joylar chizilmaydi
+    const ustun = i % USTUNLAR;
+    const joyX = chapdan + (ustun + 0.5) * katakEni;
+    const joyY = tepadan + (Math.floor(i / USTUNLAR) + 0.5) * shrift;
+    belgilar.push({
+      x: joyX,
+      y: joyY,
+      // to'da chap yuqoridan chiqadi, qo'shni belgilar birga uchadi
+      boshX: -innerWidth * 0.25 + (joyX - innerWidth / 2) * 0.3 + uyum() * innerHeight * TODA * 1.6,
+      boshY: innerHeight * 0.15 + (joyY - innerHeight / 2) * 0.3 + uyum() * innerHeight * TODA,
+      // yo'lning burilish nuqtasi (pastga egilib o'tadi)
+      burX: innerWidth * 0.35 + uyum() * innerHeight * TODA * 2,
+      burY: innerHeight * 0.75 + uyum() * innerHeight * TODA,
+      kechikish: (1 - ustun / (USTUNLAR - 1)) * TARTIB + Math.random() * 0.1,   // notekis chegara
+      yorqinlik: y,
+      harf: HARFLAR.length ? HARFLAR[i % HARFLAR.length] : tasodifiyHarf()
+    });
+  });
+
+  const R = Math.min(innerWidth, innerHeight) * 0.2;
+  for (const b of belgilar) {
+    const [mx, my] = manbalar[Math.floor(Math.random() * manbalar.length)];
+    b.mx = mx; b.my = my;
+    b.d = Math.max(0, (my - minY) / (innerHeight - minY)) * ERISH;   // tepadan boshlab
+    b.ox = uyum() * R * 1.3;              // uyum ichidagi o'rni
+    b.oy = uyum() * R;
+    b.lag = Math.random() ** 2 * 1.4;     // ortda qoladigan dum
+  }
+}
+
+// Bo'ron: uyum kadr ichida doira bo'ylab aylanadi
+function boron(b, t) {
+  const a = Math.PI / 2 + Math.max(0, t - 1) / (T1 - 1) * Math.PI * 2 * AYLANISH - b.lag;
+  const ax = Math.min(innerWidth * 0.26, innerHeight * 0.38);
+  const x = innerWidth / 2 + Math.cos(a) * ax + b.ox + Math.sin(t * 3 + b.oy * 0.05) * 14;
+  const y = innerHeight * 0.48 + Math.sin(a) * innerHeight * 0.22 + b.oy + Math.cos(t * 2.5 + b.ox * 0.05) * 14;
+  // yig'ilish oldidan bo'ron portret ustidan chapga surilib, o'sha yerda kutadi
+  const w = silliq((t - (T1 - 2)) / 2.5);
+  const chapX = Math.max(innerWidth * 0.07, chapdan - eni * 0.3) + b.ox + Math.sin(t * 2 + b.lag * 5) * 25;
+  const chapY = b.y + b.oy * 0.7 + Math.cos(t * 3 + b.ox * 0.03) * 18;
+  return [x + (chapX - x) * w, y + (chapY - y) * w];
+}
+
+function kadr(vaqt) {
+  if (boshlanish === null) boshlanish = vaqt;
+  const jami = (vaqt - boshlanish) / 1000;
+  const t = jami - T1;          // portret vaqti
+
+  // gul tepadan boshlab yo'qoladi
+  const gul = window.gulEkrani;
+  if (jami < ERISH) {
+    // qirqmasdan, yumshoq chegara bilan so'ndiramiz (CHEGARA = yumshoq qism eni, px)
+    const CHEGARA = 140;
+    const chiziq = minY - CHEGARA + (innerHeight - minY + CHEGARA * 2) * jami / ERISH;
+    const niqob = `linear-gradient(to bottom, transparent ${chiziq - CHEGARA}px, black ${chiziq + CHEGARA}px)`;
+    gul.style.maskImage = niqob;
+    gul.style.webkitMaskImage = niqob;
+  }
+  else { gul.style.visibility = "hidden"; window.gulToxta = true; }
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.clearRect(0, 0, ekran.width, ekran.height);
+
+  // Zoom: ko'z nuqtasi kattalashib, ekran markaziga keladi
+  const z = Math.min(Math.max((t - YIGILISH - KUTISH) / ZOOM_VAQTI, 0), 1);
+  const yumshoq = z * z * (3 - 2 * z);
+  const kattalik = 1 + (ZOOM - 1) * yumshoq;
+  const kozX = chapdan + KOZ_X * eni;
+  const kozY = tepadan + KOZ_Y * boyi;
+  const markazX = kozX + (innerWidth / 2 - kozX) * yumshoq;
+  const markazY = kozY + (innerHeight / 2 - kozY) * yumshoq;
+  ctx.setTransform(zichlik * kattalik, 0, 0, zichlik * kattalik,
+    zichlik * (markazX - kozX * kattalik), zichlik * (markazY - kozY * kattalik));
+
+  // Hilpirash va to'lqin yig'ilgandan keyin asta boshlanadi
+  const kuch = Math.min(Math.max((t - YIGILISH) / 1.5, 0), 1);
+  const qadam = Math.PI * 2 / eni;
+
+  for (const b of belgilar) {
+    let p = (t / YIGILISH - b.kechikish) / (1 - TARTIB);   // har ustun navbati bilan qo'nadi
+    p = Math.min(Math.max(p, 0), 1);
+    let x, y, s = 0, harf = b.harf;
+
+    if (p === 0) {                        // gul -> bo'ron
+      if (jami < b.d) continue;
+      const m = silliq((jami - b.d) / 2.5);
+      const [bx, by] = boron(b, jami);
+      const toLqin = BORON_KUCHI * Math.sin(Math.PI * m);
+      x = b.mx + (bx - b.mx) * m + Math.cos(b.my * 0.02 + jami * 3) * toLqin;
+      y = b.my + (by - b.my) * m + Math.sin(b.mx * 0.02 + jami * 4) * toLqin;
+    } else {                              // aylanib turib joyiga qo'nadi
+      s = p * p * (3 - 2 * p);
+      const [bx, by] = boron(b, jami);
+      const toLqin = BORON_KUCHI * 0.5 * Math.sin(Math.PI * s);
+      x = bx + (b.x - bx) * s + Math.cos(b.y * 0.02 + t * 3) * toLqin * 0.5;
+      y = by + (b.y - by) * s + Math.sin(b.x * 0.02 + t * 4) * toLqin
+        - Math.sin(Math.PI * s) * b.oy * 0.3;   // oqim biroz to'zg'iydi
+    }
+    let alfa = b.yorqinlik * (0.75 + 0.25 * s);
+
+    if (p < 1) {
+      if (Math.random() < 0.15) harf = tasodifiyHarf();
+    } else {
+      alfa *= 0.85 + Math.random() * 0.15;
+      if (!HARFLAR.length && Math.random() < 0.01) b.harf = tasodifiyHarf();
+    }
+
+    // bayroqdek hilpirash
+    const faza = b.x * qadam * 1.5 - t * 2.5;
+    x += Math.cos(faza + b.y * qadam) * HILPIRASH * 0.4 * kuch;
+    y += Math.sin(faza) * HILPIRASH * kuch;
+    // qiya yurib turadigan yorqinlik to'lqini
+    alfa *= 1 - TOLQIN * kuch * (0.5 + 0.5 * Math.sin((b.x + b.y) * qadam * 2 - t * 3));
+
+    ctx.globalAlpha = alfa;
+    ctx.drawImage(harfRasmi(harf), x - katakEni * 0.7, y - shrift * 0.7,
+      katakEni * 1.4, shrift * 1.4);
+  }
+  requestAnimationFrame(kadr);
+}
+
+const rasm = new Image();
+rasm.onload = () => {
+  try {                                   // file:// orqali ochilsa xato beradi
+    const k = document.createElement("canvas").getContext("2d");
+    k.drawImage(rasm, 0, 0, 1, 1);
+    k.getImageData(0, 0, 1, 1);
+    tayyorRasm = true;
+  } catch (xato) {
+    xabar.textContent = "Sahifani Live Server orqali oching.";
+  }
+};
+rasm.onerror = () => { xabar.textContent = RASM + " topilmadi."; };
+rasm.src = RASM;
+
+window.boshlaPortret = (nuqtalar) => {
+  if (!tayyorRasm) return false;
+  manbalar = nuqtalar;
+  minY = Math.max(0, nuqtalar.reduce((a, n) => Math.min(a, n[1]), innerHeight * 0.8));
+  tayyorla();
+  requestAnimationFrame(kadr);
+  return true;
+};
+window.addEventListener("resize", () => { if (belgilar.length) tayyorla(); });
+})();
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+THREE.ColorManagement.enabled = false;          // colours go to the shaders exactly as written
+// ===== SOZLAMALAR =====
+const ISM = "sen uchun";
+const TAKLIF = "Sovg'ani ustiga bos";   // quti bosilganda yo'qoladi
+const TILAK = "";
+const HARFLAR = "BAXTOMADQUVONCH2027";
+const TEZLIK = 0.8;
+const GUL_KUTISH = 4;      // gul to'liq ochilgach bo'rongacha (soniya)        // gulning o'sish tezligi (kichik = sekinroq)
+// ======================
+const tepa = document.getElementById('tepa'), past = document.getElementById('past');
+tepa.textContent = ISM; past.textContent = TAKLIF;
+const TAU = Math.PI * 2;
+
+// ---------- utils ----------
+function mulberry(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+  t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+let rand;
+const R  = (a,b)=>a+(b-a)*rand();
+const RI = (a,b)=>Math.floor(R(a,b+1));
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const noise3=(x,y,z)=>(Math.sin(x*1.7+y*.9+1.3)*Math.cos(z*1.9-y*1.1+.4)
+  +Math.sin((x-z)*3.1+y*2.3+2.1)*.5+Math.cos(y*4.3+x*1.7-z*2.9)*.25)/1.75;
+const V = (x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
+function randUnit(){const u=R(-1,1),th=R(0,TAU),s=Math.sqrt(1-u*u);return V(s*Math.cos(th),u,s*Math.sin(th));}
+
+// ---------- crown shape: a tiered spire, widest in the lower third, narrow tip ----------
+const CROWN_H = 14, RMAX = 3.9, Y0 = -1.2;
+let TIER_PH = 0;
+function shapeR(y){
+  const v=(y-Y0)/CROWN_H;
+  if(v<=0||v>=1) return 0;
+  const body = v<.28 ? Math.pow(Math.sin(Math.PI/2*v/.28),.55) : Math.pow(1-(v-.28)/.72,.9);
+  const tiers = 1+.13*Math.sin(v*23+TIER_PH);          // pagoda-like bulges
+  return RMAX*(.1+.9*body)*tiers;
+}
+function outside(p){const r=shapeR(p.y);return r<=0?9:Math.hypot(p.x,p.z)/r;}
+function reach(o,d){
+  const p=o.clone();
+  for(let i=1;i<160;i++){p.addScaledVector(d,.08);if(outside(p)>1) return i*.08;}
+  return 160*.08;
+}
+
+// ---------- geometry buffers ----------
+let L, F;   // lines {pos,col,t}, florets {pos,col,birth,size,rot,pet}
+// olive-green deep inside, fading to pale pink-white fibres near the florets
+const DEPTH_COLS=[[.5,.6,.3,.7],[.6,.62,.36,.5],[.74,.7,.52,.38],[.88,.78,.84,.34],[.94,.84,.9,.32]];
+const PEDICEL=[.96,.86,.92,.36], WHISK=[.9,.84,.8,.68];
+
+function addPolyline(pts,t0,dur,col){
+  const n=pts.length-1;
+  let prevT=t0;
+  for(let i=0;i<n;i++){
+    const u1=(i+1)/n, t1=t0+dur*(1-Math.sqrt(1-u1*.999));
+    const a=pts[i], b=pts[i+1];
+    L.pos.push(a.x,a.y,a.z,b.x,b.y,b.z);
+    L.col.push(...col,...col);
+    L.t.push(prevT,t1);
+    prevT=t1;
+  }
+}
+
+function curve3(p,dir,len,bend,droop=0){
+  let perp=V().crossVectors(dir,randUnit());
+  if(perp.lengthSq()<1e-6) perp=V().crossVectors(dir,V(1,0,0));
+  perp.normalize();
+  const c=p.clone().addScaledVector(dir,len*.5).addScaledVector(perp,len*bend);
+  const e=p.clone().addScaledVector(dir,len);
+  if(droop){ c.y+=len*droop*.4; e.y-=len*droop; }     // arch up, then sag under its own weight
+  const n=clamp(Math.ceil(len/.12),2,24), pts=[];
+  for(let i=0;i<=n;i++){const t=i/n,u=1-t;
+    pts.push(V(u*u*p.x+2*u*t*c.x+t*t*e.x, u*u*p.y+2*u*t*c.y+t*t*e.y, u*u*p.z+2*u*t*c.z+t*t*e.z));}
+  return {pts,endDir:e.clone().sub(c).normalize()};
+}
+
+// ---------- florets ----------
+const tmpC=new THREE.Color();
+function floretColor(p){
+  const v=(p.y-Y0)/CROWN_H, rr=Math.hypot(p.x,p.z)/Math.max(shapeR(p.y),.4);
+  const n=noise3(p.x*.55,p.y*.42,p.z*.55), u=rand();
+  let h,s,l;
+  const tip=clamp((v-.62)/.3,0,1);
+  const band=clamp(1-Math.abs(v-.68)/.14,0,1);                                   // olive band under the tip
+  if(u<tip*.45+band*.35)                    {h=R(52,78);  s=R(32,50); l=R(52,66);}  // khaki / olive-green
+  else if(rr<.5 && u<.25)                   {h=R(50,75);  s=R(28,42); l=R(42,55);}  // olive glimpses deep inside
+  else if(n>.05 && v<.8 && u<.8+(.6-v)*.3)  {h=R(250,264);s=R(62,80); l=R(64,72);}  // periwinkle clumps
+  else if(u<.12)                            {h=R(30,48);  s=R(35,50); l=R(86,92);}  // cream-white
+  else                                      {h=R(278,312);s=R(40,62); l=R(74,84);}  // lilac / pink blush
+  const ao=.32+.68*clamp(rr*1.1,0,1);                                             // shaded inside
+  tmpC.setHSL(h/360,s/100,l/100*ao);
+  return [tmpC.r,tmpC.g,tmpC.b];
+}
+function addFloret(p,t,box=false){
+  const bud=!box && rand()<.15;
+  F.pos.push(p.x,p.y,p.z);
+  let c=floretColor(p);
+  if(bud) c=c.map(x=>x*.65);
+  if(box){ tmpC.setHSL(R(30,60)/360,R(10,25)/100,R(84,94)/100); c=[tmpC.r,tmpC.g,tmpC.b]; }
+  F.col.push(...c);
+  F.birth.push(t);
+  F.size.push(box?R(.13,.19):bud?R(.035,.05):R(.05,.09));
+  F.rot.push(R(0,TAU));
+  F.pet.push(box?0:bud?3:(rand()<.3?4:5));
+}
+
+// terminal umbel: a little spray of pedicels each ending in a floret
+function umbel(p,dir,t0,compound=true,boxes=0){
+  // compound: a few short rays, each carrying its own little ball of florets
+  if(compound && rand()<.65){
+    const k=RI(2,4);
+    for(let i=0;i<k;i++){
+      const d=dir.clone().multiplyScalar(.8).add(randUnit()).normalize();
+      const {pts,endDir}=curve3(p,d,R(.12,.32),R(-.3,.3));
+      const dur=.2+R(0,.2);
+      addPolyline(pts,t0,dur,DEPTH_COLS[3]);
+      umbel(pts[pts.length-1],endDir,t0+dur,false,boxes);
+    }
+    return;
+  }
+  // a tight ball of florets — this is what makes the clumps look like cotton
+  const n=RI(7,13);
+  for(let i=0;i<n;i++){
+    const d=dir.clone().multiplyScalar(.7).add(randUnit()).normalize();
+    const {pts}=curve3(p,d,R(.04,.15),R(-.3,.3));
+    const dur=.15+R(0,.2);
+    addPolyline(pts,t0,dur,PEDICEL);
+    addFloret(pts[pts.length-1],t0+dur+R(.05,.9),rand()<boxes);
+  }
+}
+
+// whisker: a fine stalk escaping the bush, tipped with a tiny bloom
+function whisker(t0){
+  // start somewhere inside the bush, near its skin
+  // spread evenly over the height, a little extra at the bottom fringe
+  let o, v;
+  for(let tries=0;tries<30;tries++){
+    v=rand()<.2?R(.02,.18):R(.05,.97);
+    const y=Y0+CROWN_H*v, r=shapeR(y)*R(.55,.92), th=R(0,TAU);
+    o=V(Math.cos(th)*r,y,Math.sin(th)*r);
+    if(outside(o)<1) break;
+  }
+  const out=V(o.x,0,o.z); if(out.lengthSq()<1e-4) out.set(1,0,0); out.normalize();
+  // low ones point out and down, middle ones sideways, top ones up
+  const up = v<.25 ? R(-.75,-.05) : v<.65 ? R(-.35,.45) : R(.1,1);
+  const d=out.multiplyScalar(R(.6,1)).add(V(0,up,0)).addScaledVector(randUnit(),.3).normalize();
+  const len=rand()<.15?R(2.2,3.6):R(.8,2);
+  const droop = v<.45 ? R(.08,.32) : R(-.05,.12);
+  const {pts,endDir}=curve3(o,d,len,R(-.18,.18),droop);
+  const dur=.4+len/1.4;
+  addPolyline(pts,t0,dur,WHISK);
+  const nb=rand()<.45?RI(1,3):0;                     // little side sprays along the way
+  for(let i=0;i<nb;i++){
+    const m=pts[(pts.length*R(.35,.85))|0];
+    const {pts:sp,endDir:sd}=curve3(m,endDir.clone().add(randUnit()).normalize(),R(.15,.45),R(-.3,.3),droop*.5);
+    addPolyline(sp,t0+dur*.6,.3,WHISK);
+    umbel(sp[sp.length-1],sd,t0+dur*.6+.3,false,.15);
+  }
+  umbel(pts[pts.length-1],endDir,t0+dur,rand()<.5,.22);
+}
+
+// ---------- recursive branching ----------
+const MAXD=4;
+function grow(p,dir,len,depth,t0){
+  const {pts,endDir}=curve3(p,dir,len,R(-.3,.3));
+  const dur=.3+len/1.7;
+  addPolyline(pts,t0,dur,DEPTH_COLS[depth]);
+  const e=pts[pts.length-1], tEnd=t0+dur;
+
+  if(depth<MAXD && rand()<.3){
+    const m=pts[(pts.length*R(.35,.7))|0];
+    umbel(m,endDir.clone().add(randUnit()).normalize(),tEnd-dur*.4);
+  }
+  if(depth>=MAXD){ umbel(e,endDir,tEnd,true,outside(e)>.85?.012:0); return; }
+
+  const n = depth===0 ? RI(3,4) : depth<3 ? RI(2,3) : RI(2,4);
+  const out=V(e.x,0,e.z); if(out.lengthSq()>1e-4) out.normalize();
+  for(let i=0;i<n;i++){
+    const cd=endDir.clone().addScaledVector(randUnit(),R(.35,.8)).addScaledVector(out,.1);
+    cd.y+=.12; cd.normalize();
+    let cl=len*R(.55,.8);
+    const room=reach(e,cd);
+    if(cl>room*1.1) cl=Math.max(room*R(.7,1.05),len*.25);
+    grow(e,cd,cl,depth+1,tEnd+R(0,.15));
+  }
+}
+
+// ---------- build one flower ----------
+let endTime;
+function build(seed){
+  rand=mulberry(seed);
+  L={pos:[],col:[],t:[]};
+  F={pos:[],col:[],birth:[],size:[],rot:[],pet:[]};
+
+  // main stem: rises from below the frame with a lazy S-curve
+  const base=V(R(-.4,.4),-13,R(-.4,.4));
+  const stemCurve=new THREE.CatmullRomCurve3([
+    base, V(R(-.35,.35),-8.5,R(-.35,.35)), V(R(-.3,.3),-4,R(-.3,.3)), V(R(-.15,.15),-1.5,R(-.15,.15)), V(0,.5,0)]);
+  const STEM_T=3.2;
+  const stemPts=stemCurve.getSpacedPoints(300);
+
+  // a thin central leader running up almost to the tip of the spire
+  TIER_PH=R(0,TAU);
+  const LEAD_T=3.4, LN=60;
+  const top=V(R(-.4,.4),Y0+CROWN_H*.9,R(-.4,.4));
+  const wob=[R(0,TAU),R(0,TAU)];
+  const leader=[];
+  for(let i=0;i<=LN;i++){const t=i/LN;
+    leader.push(V(top.x*t*t+Math.sin(t*7+wob[0])*.15*t, top.y*t, top.z*t*t+Math.sin(t*6+wob[1])*.15*t));}
+  addPolyline(leader,STEM_T*.95,LEAD_T,[.48,.62,.32,.85]);
+  const leaderT=f=>STEM_T*.95+LEAD_T*(1-Math.sqrt(1-f*.999));
+
+  // a couple of small twigs off the stem
+  for(let i=0;i<2;i++){
+    const fr=R(.72,.86), p=stemPts[(fr*300)|0];
+    const th=R(0,TAU), d=V(Math.cos(th)*.6,R(.6,1),Math.sin(th)*.6).normalize();
+    const {pts,endDir}=curve3(p,d,R(.6,1),R(-.2,.2));
+    addPolyline(pts,fr*STEM_T,1.1,[.38,.55,.28,.8]);
+    umbel(pts[pts.length-1],endDir,fr*STEM_T+1.1);
+  }
+
+  // primary stalks out of the stem head and along the leader
+  // primary stalks all the way up the leader: long and spreading low, short and dense near the tip
+  const N=105;
+  for(let i=0;i<N;i++){
+    const f=Math.pow(rand(),.85), li=Math.min(LN,(f*LN)|0), o=leader[li];
+    const ot=leaderT(li/LN);
+    const th=R(0,TAU), el= f<.15 ? R(-.5,.6) : R(-.3,.8);
+    const d=V(Math.cos(el)*Math.cos(th),Math.sin(el),Math.cos(el)*Math.sin(th));
+    const len=Math.max(.35,reach(o,d)/2.2*R(.6,1.05)*(1+.25*noise3(d.x*2,o.y*.3,d.z*2)));
+    const depth= len<.7?2 : len<1.4?1 : 0;
+    const t0=Math.max(ot,2.6+Math.pow(rand(),1.4)*5.5);
+    grow(o.clone(),d,len,depth,t0);
+  }
+
+  // a few long wispy strays that break the silhouette
+  for(let i=0;i<14;i++){
+    const th=R(0,TAU), el=R(-.4,1);
+    const d=V(Math.cos(el)*Math.cos(th),Math.sin(el),Math.cos(el)*Math.sin(th));
+    const o=leader[RI(5,45)];
+    grow(o.clone(),d,reach(o,d)*R(.6,.85),2,R(4,7.5));
+  }
+
+  for(let i=0;i<230;i++) whisker(R(5,10.5));
+
+  let mx=0; for(const b of F.birth) if(b>mx) mx=b;
+  endTime=mx+.8;
+  return {stemCurve,STEM_T};
+}
+
+// ---------- shaders ----------
+const SWAY=`
+uniform float uClock;
+vec3 sway(vec3 p){
+  return p;   // gul tebranmaydi (to'lqin effekti o'chirilgan)
+}`;
+const FOG=`uniform float uNear,uFar;`;
+
+const shared={uTime:{value:0},uClock:{value:0},uScale:{value:1},uNear:{value:20},uFar:{value:32},uStem:{value:0}};
+
+const lineMat=new THREE.ShaderMaterial({
+  uniforms:shared, transparent:true, depthWrite:false,
+  vertexShader:`${SWAY}${FOG}
+    attribute vec4 aCol; attribute float aT;
+    varying vec4 vCol; varying float vT,vFog;
+    void main(){
+      vec4 mv=modelViewMatrix*vec4(sway(position),1.);
+      gl_Position=projectionMatrix*mv;
+      vCol=aCol; vT=aT; vFog=smoothstep(uNear,uFar,-mv.z);
+    }`,
+  fragmentShader:`uniform float uTime;
+    varying vec4 vCol; varying float vT,vFog;
+    void main(){
+      if(vT>uTime) discard;
+      gl_FragColor=vec4(vCol.rgb*(1.-vFog*.65),vCol.a*(1.-vFog*.4));
+    }`
+});
+
+const FLORET_VS=`${SWAY}${FOG}
+    uniform float uTime,uScale,uMul;
+    attribute vec3 aCol; attribute float aBirth,aSize,aRot,aPet;
+    varying vec3 vCol; varying float vA,vRot,vPet,vFog;
+    void main(){
+      float s=clamp((uTime-aBirth)/.6,0.,1.);
+      float pop=s<=0.?0.:1.+2.9*pow(s-1.,3.)+1.9*pow(s-1.,2.);
+      vec4 mv=modelViewMatrix*vec4(sway(position),1.);
+      gl_Position=projectionMatrix*mv;
+      gl_PointSize=min(aSize*uMul*pop*uScale/-mv.z,120.);
+      vCol=aCol; vA=s; vRot=aRot; vPet=aPet; vFog=smoothstep(uNear,uFar,-mv.z);
+    }`;
+
+// soft haze around every floret: fuses each little ball into a cotton-like puff
+const haloMat=new THREE.ShaderMaterial({
+  uniforms:{...shared,uMul:{value:3.2}}, transparent:true, depthWrite:false,
+  vertexShader:FLORET_VS,
+  fragmentShader:`
+    varying vec3 vCol; varying float vA,vRot,vPet,vFog;
+    void main(){
+      if(vPet<.5) discard;
+      vec2 q=gl_PointCoord*2.-1.;
+      float g=exp(-dot(q,q)*4.5);
+      if(g<.02) discard;
+      gl_FragColor=vec4(vCol*(1.-vFog*.75),g*vA*.13);
+    }`
+});
+
+const floretMat=new THREE.ShaderMaterial({
+  uniforms:{...shared,uMul:{value:1}}, transparent:true, depthWrite:true,
+  vertexShader:FLORET_VS,
+  fragmentShader:`
+    varying vec3 vCol; varying float vA,vRot,vPet,vFog;
+    void main(){
+      vec2 q=gl_PointCoord*2.-1.;
+      if(vPet<.5){
+        // tiny hollow "cube" bud: two offset square outlines
+        float cs=cos(vRot),sn=sin(vRot);
+        vec2 b=vec2(cs*q.x-sn*q.y, sn*q.x+cs*q.y);
+        vec2 b1=abs(b+.16), b2=abs(b-.16);
+        float s1=max(b1.x,b1.y), s2=max(b2.x,b2.y);
+        float o=max(1.-smoothstep(.04,.13,abs(s1-.48)), 1.-smoothstep(.04,.13,abs(s2-.48)));
+        if(o<.1) discard;
+        gl_FragColor=vec4(vCol*(1.-vFog*.7),o*vA*.9);
+        return;
+      }
+      float r=length(q), a=atan(q.y,q.x)+vRot;
+      float edge=.55+.45*pow(abs(cos(vPet*.5*a)),1.3);           // rounded petals
+      float m=1.-smoothstep(edge-.22,edge,r);
+      if(m<.06) discard;
+      vec3 c=vCol*(.82+.3*(1.-r));
+      c=mix(c,vec3(1.,.93,.75),(1.-smoothstep(.08,.2,r))*.7);    // pollen eye
+      c*=1.-vFog*.7;
+      gl_FragColor=vec4(c,m*vA*.82);
+    }`
+});
+
+const stemMat=new THREE.ShaderMaterial({
+  uniforms:shared,
+  vertexShader:`${SWAY}${FOG}
+    varying float vU,vFog; varying vec3 vN;
+    void main(){
+      vec4 mv=modelViewMatrix*vec4(sway(position),1.);
+      gl_Position=projectionMatrix*mv;
+      vU=uv.x; vN=normalize(normalMatrix*normal); vFog=smoothstep(uNear,uFar,-mv.z);
+    }`,
+  fragmentShader:`uniform float uStem;
+    varying float vU,vFog; varying vec3 vN;
+    void main(){
+      if(vU>uStem) discard;
+      float l=.55+.45*max(dot(vN,normalize(vec3(-.4,.5,.8))),0.);
+      gl_FragColor=vec4(vec3(.46,.72,.34)*l*(1.-vFog*.5),1.);
+    }`
+});
+
+// ---------- scene ----------
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
+renderer.setClearColor(0x000000,1);
+renderer.outputColorSpace=THREE.LinearSRGBColorSpace;   // colours are already display values
+
+// gentle bloom: the soft luminous haze of the reference
+const composer=new EffectComposer(renderer,new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,samples:4}));
+const bloom=new UnrealBloomPass(new THREE.Vector2(1,1),.55,.55,.5);
+document.body.prepend(renderer.domElement);
+
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(35,1,.1,200);
+composer.addPass(new RenderPass(scene,camera));
+composer.addPass(bloom);
+const target=V(0,4.6,0);
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.target.copy(target);
+controls.enableDamping=true; controls.dampingFactor=.06;
+controls.enabled=false;
+controls.enablePan=false;
+controls.minPolarAngle=Math.PI*.3; controls.maxPolarAngle=Math.PI*.62;
+camera.position.set(0,target.y+2,30);
+
+let fitDist=30, qutiDist=15;
+function fit(){
+  const w=innerWidth,h=innerHeight;
+  renderer.setSize(w,h);
+  camera.aspect=w/h;
+  const t=Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
+  fitDist=Math.max(17/t,6.6/(t*camera.aspect));    // butun gul va quti
+  qutiDist=Math.max(5.5/t,4/(t*camera.aspect));     // faqat quti
+  controls.maxDistance=fitDist*1.5;
+  camera.updateProjectionMatrix();
+  shared.uScale.value=renderer.getDrawingBufferSize(new THREE.Vector2()).y/(2*t);
+  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.setSize(w,h);
+}
+
+// pollen drifting through space
+const pollenMat=new THREE.ShaderMaterial({
+  uniforms:shared, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending,
+  vertexShader:`uniform float uClock,uScale; attribute float aSp,aPh;
+    varying float vA;
+    void main(){
+      vec3 p=position; p.y=mod(p.y+uClock*aSp+12.,26.)-10.;
+      p.x+=sin(uClock*.5+aPh)*.4;
+      vec4 mv=modelViewMatrix*vec4(p,1.);
+      gl_Position=projectionMatrix*mv;
+      gl_PointSize=.07*uScale/-mv.z;
+      vA=(.25+.2*sin(uClock*1.3+aPh));
+    }`,
+  fragmentShader:`varying float vA;
+    void main(){float r=length(gl_PointCoord*2.-1.); if(r>1.) discard;
+      gl_FragColor=vec4(vec3(.91,.87,1.)*vA*(1.-r),1.);}`
+});
+{
+  const n=180,pos=[],sp=[],ph=[];
+  for(let i=0;i<n;i++){pos.push((Math.random()-.5)*26,Math.random()*26-10,(Math.random()-.5)*26);
+    sp.push(Math.random()*.25+.05);ph.push(Math.random()*TAU);}
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('aSp',new THREE.Float32BufferAttribute(sp,1));
+  g.setAttribute('aPh',new THREE.Float32BufferAttribute(ph,1));
+  const pts=new THREE.Points(g,pollenMat); pts.frustumCulled=false; pts.renderOrder=3;
+  scene.add(pts);
+}
+
+let flower=null, stemT=3.2, start=0;
+function regrow(){
+  if(flower){flower.traverse(o=>o.geometry&&o.geometry.dispose());scene.remove(flower);}
+  const {stemCurve,STEM_T}=build((Math.random()*1e9)|0);
+  stemT=STEM_T;
+  flower=new THREE.Group();
+
+  const stem=new THREE.Mesh(new THREE.TubeGeometry(stemCurve,300,.022,6,false),stemMat);
+  stem.renderOrder=0; flower.add(stem);
+
+  const lg=new THREE.BufferGeometry();
+  lg.setAttribute('position',new THREE.Float32BufferAttribute(L.pos,3));
+  lg.setAttribute('aCol',new THREE.Float32BufferAttribute(L.col,4));
+  lg.setAttribute('aT',new THREE.Float32BufferAttribute(L.t,1));
+  const lines=new THREE.LineSegments(lg,lineMat); lines.renderOrder=2; lines.frustumCulled=false;
+  flower.add(lines);
+
+  const fg=new THREE.BufferGeometry();
+  fg.setAttribute('position',new THREE.Float32BufferAttribute(F.pos,3));
+  fg.setAttribute('aCol',new THREE.Float32BufferAttribute(F.col,3));
+  fg.setAttribute('aBirth',new THREE.Float32BufferAttribute(F.birth,1));
+  fg.setAttribute('aSize',new THREE.Float32BufferAttribute(F.size,1));
+  fg.setAttribute('aRot',new THREE.Float32BufferAttribute(F.rot,1));
+  fg.setAttribute('aPet',new THREE.Float32BufferAttribute(F.pet,1));
+  const fl=new THREE.Points(fg,floretMat); fl.renderOrder=1; fl.frustumCulled=false;
+  flower.add(fl);
+  const halo=new THREE.Points(fg,haloMat); halo.renderOrder=3; halo.frustumCulled=false;
+  flower.add(halo);
+
+  scene.add(flower);
+}
+
+// ---------- sovg'a qutisi ----------
+function harfliRasm(asos,harfRang,tasmaRang){
+  const c=document.createElement('canvas'); c.width=c.height=512;
+  const g=c.getContext('2d');
+  g.fillStyle=asos; g.fillRect(0,0,512,512);
+  g.font='bold 19px Consolas, monospace'; g.textAlign='center'; g.textBaseline='middle';
+  let n=0;
+  for(let y=8;y<512;y+=16) for(let x=7;x<512;x+=13){
+    g.fillStyle=Math.abs(x-256)<42?tasmaRang:harfRang;
+    g.fillText(HARFLAR[n++%HARFLAR.length],x,y);
+  }
+  return new THREE.CanvasTexture(c);
+}
+const qizil=harfliRasm('#3a0512','#ff3b60','#ffd23f');
+const tilla=harfliRasm('#5a3a00','#ffd23f','#fff1a8');
+const yuza=(rasm,soya)=>new THREE.MeshBasicMaterial({map:rasm,color:new THREE.Color(soya,soya,soya),side:THREE.DoubleSide});
+const yoq=new THREE.MeshBasicMaterial({visible:false});
+// tartib: o'ng, chap, tepa, past, old, orqa
+const tomonlar=tepaYuza=>[yuza(qizil,.7),yuza(qizil,.6),tepaYuza,yuza(qizil,.45),yuza(qizil,1),yuza(qizil,.55)];
+
+const quti=new THREE.Group(); quti.position.set(0,-14,0); quti.rotation.y=-.6;
+const tana=new THREE.Mesh(new THREE.BoxGeometry(4,3,4),tomonlar(yoq));   // tepasi ochiq
+quti.add(tana);
+const qopqoq=new THREE.Group(); qopqoq.position.y=1.8;
+qopqoq.add(new THREE.Mesh(new THREE.BoxGeometry(4.4,.7,4.4),tomonlar(yuza(qizil,1))));
+for(const d of [-1,1]){                                                 // bant
+  const halqa=new THREE.Mesh(new THREE.TorusGeometry(.6,.2,10,30),yuza(tilla,1));
+  halqa.position.set(d*.6,.75,0); halqa.rotation.z=-d*.45; qopqoq.add(halqa);
+}
+quti.add(qopqoq); scene.add(quti);
+
+let ochilgan=null, tugadi=false, tugadiVaqt=0, portret=false;
+renderer.domElement.addEventListener('pointerup',()=>{
+  if(ochilgan===null){ ochilgan=performance.now(); past.textContent=''; }
+});
+const silliq=v=>{v=clamp(v,0,1); return v*v*(3-2*v);};
+
+function harakat(now){
+  const o=ochilgan===null?0:(now-ochilgan)/1000;
+  // faqat qopqoq ko'tarilib, qutining yoniga tushadi
+  const e=silliq(o/1.6);
+  qopqoq.position.set(3.9*e, 1.8+Math.sin(Math.PI*e)*3-2.9*e, 0);
+  qopqoq.rotation.z=-.5*e;
+  if(tugadi) return;
+  // kamera gul bilan birga ko'tariladi va uzoqlashadi
+  const vaqt=(o-1.2)*TEZLIK;
+  const kotar=silliq(vaqt/7), uzoq=silliq((vaqt-1)/10);
+  controls.target.set(0,-13.6+13.1*kotar,0);
+  const d=qutiDist+(fitDist-qutiDist)*uzoq, a=.34-.27*uzoq;
+  camera.position.set(0,controls.target.y+d*Math.sin(a),d*Math.cos(a));
+  if(uzoq>=1){ tugadi=true; tugadiVaqt=now; controls.enabled=true; past.textContent=TILAK; }
+}
+let rt; addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(fit,150)});
+
+function portretBoshla(){
+  camera.updateMatrixWorld();
+  const nuqtalar=[];
+  for(let i=0;i<F.pos.length;i+=3){
+    const v=V(F.pos[i],F.pos[i+1],F.pos[i+2]).project(camera);
+    nuqtalar.push([(v.x+1)/2*innerWidth,(1-v.y)/2*innerHeight]);
+  }
+  window.gulEkrani=renderer.domElement;
+  if(window.boshlaPortret(nuqtalar)){ controls.enabled=false; tepa.textContent=''; past.textContent=''; }
+}
+
+function frame(now){
+  if(window.gulToxta) return;
+  if(tugadi && !portret && now-tugadiVaqt>GUL_KUTISH*1000){ portret=true; portretBoshla(); }
+  harakat(now);
+  const t=ochilgan===null?-1:((now-ochilgan)/1000-1.2)*TEZLIK;
+  shared.uTime.value=t;
+  shared.uClock.value=now/1000;
+  shared.uStem.value=clamp(t/stemT,0,1)*1.001;
+  const d=camera.position.distanceTo(controls.target);
+  shared.uNear.value=d-3; shared.uFar.value=d+5;
+  controls.update();
+  composer.render();
+  requestAnimationFrame(frame);
+}
+
+fit();
+regrow();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
